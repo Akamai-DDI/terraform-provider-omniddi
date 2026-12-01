@@ -146,7 +146,16 @@ jobs:
           subject-path: |
             src/dist/*.zip
             src/dist/*_SHA256SUMS
-            src/dist/*.sbom.json
+      - name: Generate SBOM
+        run: |
+          binary="$(find src/dist -type f -path '*linux_amd64*' -name 'terraform-provider-omniddi_v*' | head -n 1)"
+          test -n "$binary" || { echo "::error::linux_amd64 binary not found in src/dist"; exit 1; }
+          syft scan "file:${binary}" -o "spdx-json=${RUNNER_TEMP}/sbom.spdx.json"
+      - name: Attest SBOM
+        uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
+        with:
+          subject-path: src/dist/*.zip
+          sbom-path: ${{ runner.temp }}/sbom.spdx.json
       - name: Summary
         run: |
           {

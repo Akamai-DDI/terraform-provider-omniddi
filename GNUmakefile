@@ -7,10 +7,13 @@ GOVULNCHECK_VERSION ?= v1.9.0
 GITLEAKS_VERSION ?= v8.30.1
 
 .DEFAULT_GOAL := build
-.PHONY: build install fmt lint test testacc docs docs-check vuln secrets-scan tidy version-check release-notes changelog-date
+.PHONY: build build-fips install fmt lint test testacc docs docs-check vuln secrets-scan tidy version-check release-notes changelog-date
 
 build:
 	cd $(SRC_DIR) && $(GO) build -trimpath -ldflags "-X main.version=$(VERSION)" -o $(PROVIDER) .
+
+build-fips:
+	cd $(SRC_DIR) && CGO_ENABLED=0 GOFIPS140=latest $(GO) build -trimpath -ldflags "-X main.version=$(VERSION)" -o $(PROVIDER) .
 
 install:
 	cd $(SRC_DIR) && $(GO) install -trimpath -ldflags "-X main.version=$(VERSION)" .

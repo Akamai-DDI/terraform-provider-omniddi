@@ -38,22 +38,6 @@ builds:
         goarch: arm
     binary: "{{ .ProjectName }}_v{{ .Version }}"
 
-  - id: fips
-    env:
-      - CGO_ENABLED=0
-      - GOFIPS140=latest
-    flags:
-      - -trimpath
-    ldflags:
-      - -X main.version={{.Version}}
-    mod_timestamp: "{{ .CommitTimestamp }}"
-    goos:
-      - linux
-    goarch:
-      - amd64
-      - arm64
-    binary: "{{ .ProjectName }}_v{{ .Version }}"
-
 archives:
   - id: default
     ids:
@@ -61,15 +45,6 @@ archives:
     formats:
       - zip
     name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
-    files:
-      - none*
-
-  - id: fips
-    ids:
-      - fips
-    formats:
-      - zip
-    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}_fips"
     files:
       - none*
 
@@ -90,9 +65,6 @@ signs:
       - "${signature}"
       - "--detach-sign"
       - "${artifact}"
-
-sboms:
-  - artifacts: archive
 
 release:
   github:

@@ -2,6 +2,7 @@ package framework_test
 
 import (
 	"fmt"
+	"maps"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -300,4 +301,126 @@ func TestWidgetBackendErrorsCarryDetailAndRequestID(t *testing.T) {
 name = "alpha"
 deletion_protection = false`)
 	widgetCase(t, resource.TestStep{Config: cfg, ExpectError: regexp.MustCompile(`(?s)HTTP 409.*Widget name must be unique.*X-Request-ID`)})
+}
+
+func TestWidgetFailedDeleteOfGoneObjectKeepsWorkspaceUsable(t *testing.T) {
+	b := newWidgetBackend(t)
+	b.taskFinal, b.logs = []string{fakeserver.StatusInprogress, fakeserver.StatusIncomplete}, "rndc reload failed: out of range"
+	cfg := widgetConfig(b, `
+name = "alpha"
+deletion_protection = false`)
+
+	widgetCase(t,
+		resource.TestStep{Config: cfg, ExpectError: regexp.MustCompile(`agent task \d+ failed`)},
+		resource.TestStep{Config: cfg, ExpectError: regexp.MustCompile(`Widget deletion was not confirmed`)},
+		resource.TestStep{
+			PreConfig:          func() { b.taskFinal, b.logs = []string{fakeserver.StatusCompleted}, "" },
+			Config:             cfg,
+			PlanOnly:           true,
+			ExpectNonEmptyPlan: true,
+		},
+		resource.TestStep{Config: cfg, Check: resource.TestCheckResourceAttrSet(widgetAddr, "id")},
+	)
+}
+
+func widgetUpdateConfigs(b *widgetBackend) (create, update string) {
+	body := func(description string) string {
+		return widgetConfig(b, fmt.Sprintf(`
+name = "alpha"
+description = %q
+approval_mode = "wait"
+deletion_protection = false`, description))
+	}
+	return body("first"), body("second")
+}
+
+func storeWidgetID(id *int64) resource.TestCheckFunc {
+	return func(s *terraform.State) error {
+		parsed, err := strconv.ParseInt(s.RootModule().Resources[widgetAddr].Primary.ID, 10, 64)
+		*id = parsed
+		return err
+	}
+}
+
+func TestWidgetIdenticalPendingUpdateIsAwaitedInWaitMode(t *testing.T) {
+	for name, nested := range map[string]bool{"flat details": false, "details under updates": true} {
+		t.Run(name, func(t *testing.T) {
+			b := newWidgetBackend(t)
+			create, update := widgetUpdateConfigs(b)
+			var id int64
+			widgetCase(t,
+				resource.TestStep{Config: create, Check: storeWidgetID(&id)},
+				resource.TestStep{
+					PreConfig: func() {
+						payload := map[string]any{"name": "alpha", "description": "second"}
+						details := map[string]any{"widget_id": float64(id)}
+						if nested {
+							details["updates"] = payload
+						} else {
+							maps.Copy(details, payload)
+						}
+						pending := b.srv.StageApproval("update_widget", details)
+						b.srv.HandleREST(http.MethodGet, "/api/v1/requests/{id}", func(*fakeserver.Request) fakeserver.Response {
+							b.mu.Lock()
+							second := "second"
+							b.widgets[id].Description = &second
+							b.mu.Unlock()
+							return fakeserver.JSON(http.StatusOK, map[string]any{
+								"id": pending, "user_id": 1, "action_type": "update_widget", "status": fakeserver.RequestApplied,
+								"details_json": details, "submitted_on": "2026-01-01T00:00:00",
+							})
+						})
+					},
+					Config: update,
+					Check:  resource.TestCheckResourceAttr(widgetAddr, "description", "second"),
+				},
+			)
+			if got := len(b.srv.RequestsFor(http.MethodPut, "/api/v1/widgets/"+idString(id))); got != 0 {
+				t.Errorf("an identical pending update must be awaited, not resubmitted (PUT count %d)", got)
+			}
+		})
+	}
+}
+
+func TestWidgetDifferentPendingUpdateIsAConflict(t *testing.T) {
+	b := newWidgetBackend(t)
+	create, update := widgetUpdateConfigs(b)
+	var id int64
+	widgetCase(t,
+		resource.TestStep{Config: create, Check: storeWidgetID(&id)},
+		resource.TestStep{
+			PreConfig: func() {
+				b.srv.StageApproval("update_widget", map[string]any{"widget_id": float64(id), "updates": map[string]any{"name": "alpha", "description": "third"}})
+			},
+			Config:      update,
+			ExpectError: regexp.MustCompile(`Another change to this object is pending approval \(request \d+\)`),
+		},
+	)
+	if got := len(b.srv.RequestsFor(http.MethodPut, "/api/v1/widgets/"+idString(id))); got != 0 {
+		t.Errorf("a different pending update must stop the apply before any PUT (PUT count %d)", got)
+	}
+}
+
+func TestWidgetIdenticalPendingUpdateIsReportedInFailMode(t *testing.T) {
+	b := newWidgetBackend(t)
+	body := func(description string) string {
+		return widgetConfig(b, fmt.Sprintf(`
+name = "alpha"
+description = %q
+deletion_protection = false`, description))
+	}
+	var id int64
+	widgetCase(t,
+		resource.TestStep{Config: body("first"), Check: storeWidgetID(&id)},
+		resource.TestStep{
+			PreConfig: func() {
+				b.srv.StageApproval("update_widget", map[string]any{"widget_id": float64(id), "name": "alpha", "description": "second"})
+			},
+			Config:      body("second"),
+			ExpectError: regexp.MustCompile(`Approval required \(request \d+\)`),
+		},
+	)
+	if got := len(b.srv.RequestsFor(http.MethodPut, "/api/v1/widgets/"+idString(id))); got != 0 {
+		t.Errorf("an identical pending update must not be resubmitted (PUT count %d)", got)
+	}
 }

@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/Akamai-DDI/terraform-provider-omniddi/internal/client"
 )
 
 func (s WriteSpec) adoptionMatch() func(details map[string]any) bool {
@@ -16,6 +18,34 @@ func (s WriteSpec) adoptionMatch() func(details map[string]any) bool {
 	return func(details map[string]any) bool {
 		return s.Match(details) && payloadAgrees(details, want)
 	}
+}
+
+func identicalPending(pending []client.ApprovalRequest, body any) (client.ApprovalRequest, bool) {
+	want := bodyFields(body)
+	for _, req := range pending {
+		if len(want) > 0 && carriesAll(requestedChanges(req.DetailsJSON), want) {
+			return req, true
+		}
+	}
+	return client.ApprovalRequest{}, false
+}
+
+// requestedChanges returns the update payload of a request, nested under "updates" or flat in the details.
+func requestedChanges(details map[string]any) map[string]any {
+	if updates, ok := details["updates"].(map[string]any); ok {
+		return updates
+	}
+	return details
+}
+
+func carriesAll(got, want map[string]any) bool {
+	for key, value := range want {
+		have, present := got[key]
+		if !present || (have == nil) != (value == nil) || !valuesAgree(have, value) {
+			return false
+		}
+	}
+	return true
 }
 
 func bodyFields(body any) map[string]any {

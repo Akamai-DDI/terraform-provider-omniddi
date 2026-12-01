@@ -26,7 +26,7 @@ Use `wait` only where runs can stay open until approval, and raise `timeout` acc
 
 ## Duplicate requests
 
-Before it submits a change, the provider looks for a pending request for the same action and target. If one exists, it reports that request (`fail`) or resumes waiting on it (`wait`) instead of filing a second one. Re-running an interrupted apply is therefore safe.
+Before it submits a change, the provider looks for a pending request for the same action and target. If one exists with the same change, it reports that request (`fail`) or resumes waiting on it (`wait`) instead of filing a second one, so re-running an interrupted or timed-out apply is safe. If a different change to the same object is pending, the apply fails with that request's id; approve or reject it in OmniDDI, then run `terraform apply` again.
 
 ## Zone creation
 

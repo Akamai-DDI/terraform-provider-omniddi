@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/plancheck"
+	"github.com/hashicorp/terraform-plugin-testing/terraform"
 )
 
 func nestedContainers(name string, block int, leafParent string) string {
@@ -40,6 +42,7 @@ resource "omniddi_ipam_container" "leaf" {
 
 func TestAccIPAM_ContainerNeedsImmediateParent(t *testing.T) {
 	name, block := uniqueName(), octet()&^1
+	var leafID string
 
 	resource.Test(t, resource.TestCase{
 		PreCheck:                 func() { preCheck(t) },
@@ -52,7 +55,27 @@ func TestAccIPAM_ContainerNeedsImmediateParent(t *testing.T) {
 			{
 				Config:           nestedContainers(name, block, "omniddi_ipam_container.mid.id"),
 				ConfigPlanChecks: emptyPlanAfterApply(),
-				Check:            resource.TestCheckResourceAttrPair("omniddi_ipam_container.leaf", "parent_id", "omniddi_ipam_container.mid", "id"),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttrPair("omniddi_ipam_container.leaf", "parent_id", "omniddi_ipam_container.mid", "id"),
+					func(s *terraform.State) error {
+						leafID = s.RootModule().Resources["omniddi_ipam_container.leaf"].Primary.ID
+						return nil
+					},
+				),
+			},
+			{
+				Config:      nestedContainers(name, block, "omniddi_ipam_container.top.id"),
+				ExpectError: regexp.MustCompile(`(?s)parent_id is not the immediate parent.*Nothing\s+was\s+changed`),
+			},
+			{
+				Config:           nestedContainers(name, block, "omniddi_ipam_container.mid.id"),
+				ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()}},
+				Check: func(s *terraform.State) error {
+					if got := s.RootModule().Resources["omniddi_ipam_container.leaf"].Primary.ID; got != leafID {
+						return fmt.Errorf("leaf container id changed from %s to %s; the rejected parent change must not destroy it", leafID, got)
+					}
+					return nil
+				},
 			},
 		},
 	})

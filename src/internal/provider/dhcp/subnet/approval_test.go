@@ -103,6 +103,10 @@ func TestSettingsUpdateApprovalFailModeAndPendingChange(t *testing.T) {
 		},
 		resource.TestStep{
 			Config:      after,
+			ExpectError: regexp.MustCompile(`(?s)Approval required \(request \d+\).*identical change is already pending`),
+		},
+		resource.TestStep{
+			Config:      b.hclFor(id, "server_group_id = 7\ndeletion_protection = false\nlease_time = 150"),
 			ExpectError: regexp.MustCompile(`(?i)another\s+change\s+to\s+this\s+object\s+is\s+pending\s+approval`),
 		},
 		resource.TestStep{

@@ -82,6 +82,80 @@ func TestContainerRejectsAncestorThatIsNotTheImmediateParent(t *testing.T) {
 	)
 }
 
+func TestContainerParentChangeToAncestorFailsAtPlanAndKeepsContainer(t *testing.T) {
+	b := ipamtest.New(t)
+	top := b.Seed(ipamtest.Node{Type: "CONTAINER", CIDR: "198.18.244.0/22", Label: "top"})
+	mid := b.Seed(ipamtest.Node{Type: "CONTAINER", CIDR: "198.18.244.0/23", Label: "mid"})
+	leaf := func(parent int64) string {
+		return config(b, fmt.Sprintf(`
+  parent_id           = %d
+  name                = "leaf"
+  cidr                = "198.18.244.0/24"
+  deletion_protection = false
+`, parent))
+	}
+	var leafID string
+	run(t,
+		resource.TestStep{
+			Config: leaf(mid),
+			Check: func(s *terraform.State) error {
+				leafID = s.RootModule().Resources[addr].Primary.ID
+				return nil
+			},
+		},
+		resource.TestStep{
+			Config:      leaf(top),
+			ExpectError: regexp.MustCompile(fmt.Sprintf(`(?s)parent_id is not the immediate parent.*"mid"\s+\(id\s+%d.*Nothing\s+was\s+changed`, mid)),
+		},
+		resource.TestStep{
+			Config:           leaf(mid),
+			ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()}},
+			Check: func(*terraform.State) error {
+				if got := len(b.Srv.RequestsFor(http.MethodDelete, "/api/v1/ipam/containers/"+leafID)); got != 0 {
+					return fmt.Errorf("leaf DELETE calls = %d, want 0 (the plan must fail before any destroy)", got)
+				}
+				return nil
+			},
+		},
+	)
+}
+
+func TestContainerParentCheckAtPlanIgnoresTheContainerItself(t *testing.T) {
+	b := ipamtest.New(t)
+	top := b.Seed(ipamtest.Node{Type: "CONTAINER", CIDR: "198.18.240.0/22", Label: "top"})
+	leaf := func(cidr string) string {
+		return config(b, fmt.Sprintf(`
+  parent_id           = %d
+  name                = "leaf"
+  cidr                = %q
+  deletion_protection = false
+`, top, cidr))
+	}
+	run(t,
+		resource.TestStep{Config: leaf("198.18.240.0/23")},
+		resource.TestStep{
+			Config:           leaf("198.18.240.0/24"),
+			ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction(addr, plancheck.ResourceActionDestroyBeforeCreate)}},
+			Check:            resource.TestCheckResourceAttr(addr, "cidr", "198.18.240.0/24"),
+		},
+	)
+}
+
+func TestContainerParentUnknownAtPlanIsCheckedAtCreate(t *testing.T) {
+	b := ipamtest.New(t)
+	top := b.Seed(ipamtest.Node{Type: "CONTAINER", CIDR: "198.18.236.0/23", Label: "top"})
+	b.Seed(ipamtest.Node{Type: "CONTAINER", CIDR: "198.18.236.0/24", Label: "mid"})
+	run(t, resource.TestStep{
+		Config: config(b, `
+  parent_id           = terraform_data.parent.output
+  name                = "leaf"
+  cidr                = "198.18.236.0/25"
+  deletion_protection = false
+`) + fmt.Sprintf("\nresource \"terraform_data\" \"parent\" {\n  input = %d\n}\n", top),
+		ExpectError: regexp.MustCompile(`(?s)parent_id is not the immediate parent.*Nothing\s+was\s+created`),
+	})
+}
+
 func TestContainerLifecycleTagsAndImport(t *testing.T) {
 	b := ipamtest.New(t)
 	create := config(b, `

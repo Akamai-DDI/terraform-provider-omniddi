@@ -109,4 +109,4 @@ Please do not report security vulnerabilities in public issues. Use GitHub's **R
 
 ## License
 
-Proprietary. Copyright (c) 2026 Akamai-DDI. All rights reserved. Use of this provider is governed by the [Akamai-DDI Proprietary License](LICENSE).
+Copyright (c) 2026 Akamai-DDI. Licensed under the [Mozilla Public License 2.0](LICENSE).

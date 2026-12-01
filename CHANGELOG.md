@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.5 (2026-12-01)
+
+- OmniDDI Terraform Provider.
+
 ## 1.2.4 (2026-12-01)
 
 - OmniDDI Terraform Provider.

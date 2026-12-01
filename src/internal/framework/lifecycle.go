@@ -172,11 +172,16 @@ func (l Lifecycle) resumePending(ctx context.Context, spec WriteSpec, conflict b
 	if len(pending) == 0 {
 		return nil, nil
 	}
+	match := pending[0]
 	if conflict {
-		return nil, &client.PendingChangeError{RequestID: pending[0].ID, Method: spec.Method, Path: spec.Path}
+		identical, found := identicalPending(pending, spec.Body)
+		if !found {
+			return nil, &client.PendingChangeError{RequestID: match.ID, Method: spec.Method, Path: spec.Path}
+		}
+		match = identical
 	}
-	return l.awaitOrFail(ctx, pending[0].ID, &client.ApprovalRequiredError{
-		RequestID: pending[0].ID,
+	return l.awaitOrFail(ctx, match.ID, &client.ApprovalRequiredError{
+		RequestID: match.ID,
 		Detail:    "an identical change is already pending approval",
 		Method:    spec.Method,
 		Path:      spec.Path,
@@ -293,6 +298,7 @@ func HandleReadError(ctx context.Context, resp *resource.ReadResponse, err error
 		return false
 	}
 	if client.IsNotFound(err) {
+		keepIdentity(ctx, resp)
 		resp.State.RemoveResource(ctx)
 		return true
 	}

@@ -12,7 +12,7 @@ PROVIDER_ADDRESS="registry.terraform.io/akamai-ddi/omniddi"
 PROVIDER_NAME="terraform-provider-omniddi"
 GITHUB_REPO="${OMNIDDI_GITHUB_REPO:-Akamai-DDI/terraform-provider-omniddi}"
 RELEASE_KEY_FILE="${LOCAL_TESTS_DIR}/keys/omniddi-release-signing-key.asc"
-RELEASE_KEY_FINGERPRINT="FCE4000F3AA472FC195854B82206E7801DE68D5E" # gitleaks:allow
+RELEASE_KEY_FINGERPRINT="F53BFE3107AA4C315F200E8A7A648531C04785D8" # gitleaks:allow
 
 die() {
   echo "error: $*" >&2

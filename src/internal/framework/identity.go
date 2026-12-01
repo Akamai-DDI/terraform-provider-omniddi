@@ -11,6 +11,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/identityschema"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
+	"github.com/hashicorp/terraform-plugin-framework/types"
 
 	"github.com/Akamai-DDI/terraform-provider-omniddi/internal/client"
 )
@@ -30,6 +31,18 @@ func SetIdentity(ctx context.Context, identity *tfsdk.ResourceIdentity, id int64
 		return nil
 	}
 	return identity.SetAttribute(ctx, path.Root(AttrID), id)
+}
+
+// keepIdentity fills a missing identity from the state id, as the framework rejects a read that returns none.
+func keepIdentity(ctx context.Context, resp *resource.ReadResponse) {
+	if resp.Identity == nil || !resp.Identity.Raw.IsFullyNull() {
+		return
+	}
+	var id types.Int64
+	if diags := resp.State.GetAttribute(ctx, path.Root(AttrID), &id); diags.HasError() || id.IsNull() || id.IsUnknown() {
+		return
+	}
+	resp.Diagnostics.Append(SetIdentity(ctx, resp.Identity, id.ValueInt64())...)
 }
 
 func SetIDAndIdentity(ctx context.Context, state *tfsdk.State, identity *tfsdk.ResourceIdentity, id int64) diag.Diagnostics {

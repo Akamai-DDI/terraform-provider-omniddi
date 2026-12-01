@@ -76,6 +76,25 @@ func (r *containerResource) IdentitySchema(_ context.Context, _ resource.Identit
 
 func (r *containerResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
 	r.pd.ModifyTagsAllPlan(ctx, req, resp)
+	r.checkParentAtPlan(ctx, req, resp)
+}
+
+// checkParentAtPlan rejects a non-immediate parent on an existing container before its replacement destroys it.
+func (r *containerResource) checkParentAtPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
+	if r.pd == nil || req.Plan.Raw.IsNull() || req.State.Raw.IsNull() {
+		return
+	}
+	var cidr, priorCIDR cidrtypes.IPPrefix
+	var parentID, priorParent, id types.Int64
+	diags := req.Plan.GetAttribute(ctx, path.Root("cidr"), &cidr)
+	diags.Append(req.Plan.GetAttribute(ctx, path.Root("parent_id"), &parentID)...)
+	diags.Append(req.State.GetAttribute(ctx, path.Root("cidr"), &priorCIDR)...)
+	diags.Append(req.State.GetAttribute(ctx, path.Root("parent_id"), &priorParent)...)
+	diags.Append(req.State.GetAttribute(ctx, path.Root(framework.AttrID), &id)...)
+	if diags.HasError() || cidr.IsUnknown() || parentID.IsUnknown() || (priorCIDR.Equal(cidr) && priorParent.Equal(parentID)) {
+		return
+	}
+	r.checkImmediateParent(ctx, cidr.ValueString(), parentID.ValueInt64(), id.ValueInt64(), "Nothing was changed.", &resp.Diagnostics)
 }
 
 func (r *containerResource) Configure(_ context.Context, req resource.ConfigureRequest, resp *resource.ConfigureResponse) {
@@ -93,7 +112,7 @@ func (r *containerResource) Schema(ctx context.Context, _ resource.SchemaRequest
 			MarkdownDescription: "Id of the parent `FAMILY` or `CONTAINER` node (see the `omniddi_ipam_node` data source). " +
 				"OmniDDI places a container under the deepest container that holds its CIDR, so use the immediate parent; " +
 				"the provider refuses to create the container when another container under `parent_id` already holds its CIDR. " +
-				"Changing it forces a new resource.",
+				"Changing it forces a new resource; on an existing container the plan fails instead when the new `parent_id` is not the immediate parent, so nothing is destroyed.",
 			PlanModifiers: []planmodifier.Int64{int64planmodifier.RequiresReplace()},
 		},
 		"name": schema.StringAttribute{
@@ -316,7 +335,7 @@ func (r *containerResource) Create(ctx context.Context, req resource.CreateReque
 	defer cancel()
 
 	cidr := plan.CIDR.ValueString()
-	if !r.checkImmediateParent(ctx, plan, &resp.Diagnostics) {
+	if !r.checkImmediateParent(ctx, cidr, plan.ParentID.ValueInt64(), 0, "Nothing was created.", &resp.Diagnostics) {
 		return
 	}
 	lifecycle := framework.NewLifecycle(r.pd, types.StringNull())
@@ -352,13 +371,12 @@ func (r *containerResource) Create(ctx context.Context, req resource.CreateReque
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 }
 
-func (r *containerResource) checkImmediateParent(ctx context.Context, plan resourceModel, diags *diag.Diagnostics) bool {
-	prefix, err := nodeapi.ParsePrefix(plan.CIDR.ValueString())
+func (r *containerResource) checkImmediateParent(ctx context.Context, cidr string, parentID, selfID int64, outcome string, diags *diag.Diagnostics) bool {
+	prefix, err := nodeapi.ParsePrefix(cidr)
 	if err != nil {
 		return true
 	}
-	parentID := plan.ParentID.ValueInt64()
-	deeper, err := nodeapi.DeepestContainerBelow(ctx, r.pd.Client, parentID, prefix)
+	deeper, err := nodeapi.DeepestContainerBelow(ctx, r.pd.Client, parentID, prefix, selfID)
 	if framework.AppendIfErr(diags, "Unable to check the container's parent", err) {
 		return false
 	}
@@ -367,8 +385,8 @@ func (r *containerResource) checkImmediateParent(ctx context.Context, plan resou
 	}
 	diags.AddAttributeError(path.Root("parent_id"), "parent_id is not the immediate parent", fmt.Sprintf(
 		"OmniDDI places a container under the deepest container that holds its CIDR, so %s would go under container %q (id %d, %s), not under node %d. "+
-			"Set parent_id = %d, for example by referencing that container's id, so the state and the destroy order match OmniDDI. Nothing was created.",
-		prefix.Masked(), deeper.Label, deeper.ID, nodeCIDR(*deeper), parentID, deeper.ID))
+			"Set parent_id = %d, for example by referencing that container's id, so the state and the destroy order match OmniDDI. %s",
+		prefix.Masked(), deeper.Label, deeper.ID, nodeCIDR(*deeper), parentID, deeper.ID, outcome))
 	return false
 }
 

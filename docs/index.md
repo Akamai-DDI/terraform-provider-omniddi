@@ -1,11 +1,11 @@
 ---
-page_title: "omniddi Provider"
+page_title: "OmniDDI Provider"
 subcategory: ""
 description: |-
     Manage DNS, DHCP and IPAM objects in OmniDDI. Every attribute except default_tags can also be set through an OMNIDDI_* environment variable; the attribute wins when both are present.
 ---
 
-# omniddi Provider
+# OmniDDI Provider
 
 Manage DNS, DHCP and IPAM objects in OmniDDI. Every attribute except `default_tags` can also be set through an `OMNIDDI_*` environment variable; the attribute wins when both are present.
 

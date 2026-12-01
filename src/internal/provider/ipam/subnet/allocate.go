@@ -1,0 +1,71 @@
+package subnet
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/netip"
+
+	"github.com/hashicorp/terraform-plugin-framework-nettypes/iptypes"
+	"github.com/hashicorp/terraform-plugin-framework/types"
+
+	"github.com/Akamai-DDI/terraform-provider-omniddi/internal/client"
+	"github.com/Akamai-DDI/terraform-provider-omniddi/internal/framework"
+	"github.com/Akamai-DDI/terraform-provider-omniddi/internal/provider/ipam/nextfree"
+)
+
+const maxAllocationAttempts = 3
+
+func lookupBlock(ctx context.Context, c *client.Client, containerID, prefix int64, exclude []string) (netip.Prefix, error) {
+	block, err := nextfree.FindSubnet(ctx, c, nextfree.Target{ID: containerID}, prefix, exclude)
+	if err != nil {
+		return netip.Prefix{}, fmt.Errorf("find the next free /%d in container %d: %w", prefix, containerID, err)
+	}
+	return block.CIDR, nil
+}
+
+type allocationRaceError struct {
+	prefix, containerID int64
+	last                error
+}
+
+func (e *allocationRaceError) Error() string {
+	return fmt.Sprintf("another client took each free /%d chosen in container %d, so no subnet was created after %d attempts. Last error: %s",
+		e.prefix, e.containerID, maxAllocationAttempts, e.last.Error())
+}
+
+func isBadRequest(err error) bool {
+	var apiErr *client.APIError
+	return errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusBadRequest
+}
+
+func (r *subnetResource) createAt(ctx context.Context, plan resourceModel) (*framework.WriteOutcome, error) {
+	return framework.NewLifecycle(r.pd, types.StringNull()).Write(ctx, framework.WriteSpec{
+		Method: http.MethodPost, Path: createPath, Body: createBody(plan), Recover: r.recoverByCIDR(plan.cidr()),
+	})
+}
+
+func (r *subnetResource) createInNextFreeBlock(ctx context.Context, plan *resourceModel) (*framework.WriteOutcome, error) {
+	exclude := nextfree.Strings(plan.Exclude)
+	containerID, prefix := plan.ParentID.ValueInt64(), plan.Prefix.ValueInt64()
+	block, err := lookupBlock(ctx, r.pd.Client, containerID, prefix, exclude)
+	if err != nil {
+		return nil, err
+	}
+	for attempt := 1; ; attempt++ {
+		plan.NetworkAddr = iptypes.NewIPAddressValue(block.Addr().String())
+		outcome, err := r.createAt(ctx, *plan)
+		if err == nil || !isBadRequest(err) {
+			return outcome, err
+		}
+		next, lookupErr := lookupBlock(ctx, r.pd.Client, containerID, prefix, exclude)
+		if lookupErr != nil || next == block {
+			return nil, err
+		}
+		if attempt == maxAllocationAttempts {
+			return nil, &allocationRaceError{prefix: prefix, containerID: containerID, last: err}
+		}
+		block = next
+	}
+}

@@ -114,7 +114,7 @@ local-tests/scripts/clean.sh
 
 ## How it works
 
-- `install-release.sh` downloads the zip for your platform, `SHA256SUMS` and `SHA256SUMS.sig` from the GitHub release. It checks the checksum file is signed by the release key in `keys/` (fingerprint `FCE4000F3AA472FC195854B82206E7801DE68D5E`) and that the zip matches it, then copies the zip to `.mirror/registry.terraform.io/akamai-ddi/omniddi/`. It writes `.terraformrc` with a `filesystem_mirror` for `akamai-ddi/omniddi` only; every other provider still comes from the Registry.
+- `install-release.sh` downloads the zip for your platform, `SHA256SUMS` and `SHA256SUMS.sig` from the GitHub release. It checks the checksum file is signed by the release key in `keys/` (fingerprint `F53BFE3107AA4C315F200E8A7A648531C04785D8`) and that the zip matches it, then copies the zip to `.mirror/registry.terraform.io/akamai-ddi/omniddi/`. It writes `.terraformrc` with a `filesystem_mirror` for `akamai-ddi/omniddi` only; every other provider still comes from the Registry.
 - `install-local-build.sh` runs `make build` and writes `.terraformrc` with `dev_overrides`, so Terraform uses `src/terraform-provider-omniddi` directly and `terraform init` is skipped.
 - `smoke.sh` sets `TF_CLI_CONFIG_FILE` to that `.terraformrc` only for its own Terraform commands. Your normal Terraform setup is not changed.
 
